@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f3f2e9">
+  <title>MicNow · 串口工作台</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/com.css">
+  <script src="/com.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="topbar">
+    <a class="brand" href="/com" aria-label="MicNow 串口工作台"><img src="/icon.svg" alt="" width="38" height="38"><span>MicNow<small>by wunderkammer</small></span></a>
+    <nav class="tabs" aria-label="实验台页面"><button id="tab-serial" data-tab="serial" aria-current="page">串口工作台</button><button id="tab-skill" data-tab="skill">平台 Skill</button></nav>
+    <a class="back-link" href="/">原设备体验</a>
+  </header>
+  <main id="main">
+    <div class="error-banner" id="error-banner" role="alert" hidden><span id="error-message"></span><button id="retry">重新读取</button><button id="dismiss" aria-label="关闭提示">×</button></div>
+
+    <section id="panel-serial" aria-labelledby="serial-title">
+      <div class="page-heading"><div><p class="eyebrow">COM 通讯实验台</p><h1 id="serial-title">每一次操作，都有回应。</h1><p class="page-description">从发出指令，到设备回执，再到配置回读。在这里看清整条链路。</p></div><span class="badge">本地模拟 · 真机待验收</span></div>
+
+      <section class="connection-card" aria-label="当前通讯链路">
+        <div class="device-preview">
+          <svg class="device-drawing" viewBox="0 0 240 210" role="img" aria-label="MicNow 模拟设备示意，指示灯随模拟设备状态变化">
+            <defs><linearGradient id="metal" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#b8bcb3"/><stop offset="1" stop-color="#6e766e"/></linearGradient></defs>
+            <path d="M52 24 181 14q14 0 17 15l16 140q1 12-12 15L68 198q-14 0-16-14L38 43q-1-15 14-19Z" fill="#0f201b" opacity=".5" transform="translate(5 5)"/>
+            <path d="M50 20 179 10q14 0 17 15l16 140q1 12-12 15L66 194q-14 0-16-14L36 39q-1-15 14-19Z" fill="url(#metal)" stroke="#b1b7a9"/>
+            <circle cx="99" cy="46" r="9" fill="#39443b"/><circle cx="122" cy="44" r="9" fill="#39443b"/>
+            <circle id="device-led" cx="153" cy="41" r="7" fill="#7b8577"/>
+            <circle cx="139" cy="126" r="39" fill="#747e73" stroke="#485749" stroke-width="2"/>
+            <circle cx="84" cy="155" r="16" fill="#747e73" stroke="#485749" stroke-width="2"/>
+            <circle cx="151" cy="81" r="17" fill="#747e73" stroke="#485749" stroke-width="2"/>
+            <rect x="42" y="60" width="7" height="54" rx="3" fill="#344638" transform="rotate(-6 42 60)"/>
+          </svg>
+          <div class="device-caption"><strong>MicNow</strong><span id="device-status">等待连接服务</span></div>
+        </div>
+        <div class="connection-detail">
+          <div class="connection-heading"><span class="connection-state" id="connection-state">正在读取</span><span class="small-label" id="transport-name">虚拟串口</span></div>
+          <ol class="chain" aria-label="指令路径"><li><span>平台 Skill / Web</span><small>同一操作入口</small></li><li><span>本地连接服务</span><small>发送与核验</small></li><li><span id="chain-transport">虚拟串口</span><small>实际字节传输</small></li><li><span>模拟 MicNow</span><small>独立设备进程</small></li></ol>
+          <dl class="connection-facts"><div><dt>串口端点</dt><dd id="endpoint">—</dd></div><div><dt>当前实验协议</dt><dd id="protocol">—</dd></div><div><dt>设备配置版本</dt><dd id="config-revision">—</dd></div></dl>
+          <p class="connection-note">当前验证实验协议与软件收发；正式 COM 报文、串口参数和真实硬件仍需对齐。</p>
+        </div>
+      </section>
+
+      <section class="metrics" aria-label="实际通讯统计">
+        <article><span>发送 TX</span><strong id="tx-bytes">—</strong><small id="tx-frames">等待数据</small></article>
+        <article><span>接收 RX</span><strong id="rx-bytes">—</strong><small id="rx-frames">等待数据</small></article>
+        <article><span>最近一次往返</span><strong id="roundtrip">—</strong><small id="roundtrip-command">暂无操作</small></article>
+        <article id="error-metric"><span>通讯异常</span><strong id="error-total">—</strong><small id="error-breakdown">超时 · 解帧 · 回执不匹配</small></article>
+      </section>
+
+      <div class="work-grid">
+        <section class="card controls-card" aria-labelledby="controls-title">
+          <div class="section-heading"><div><p class="eyebrow">动手验证</p><h2 id="controls-title">操作模拟设备</h2></div><span class="pill" id="config-status">尚未核验</span></div>
+          <button class="button secondary full" id="read-device" data-device-action>读取设备与当前配置</button>
+          <form id="config-form">
+            <div class="field-grid"><label>Speak 方式<select id="speak-mode"><option value="hold">按住说</option><option value="toggle">按两次</option></select></label><label>快捷键<select id="shortcut"><option value="RightOption">右 Option</option><option value="LeftOption">左 Option</option><option value="Fn">Fn</option></select></label></div>
+            <button class="button primary full" id="save-config" type="submit" data-device-action>保存并回读核验</button>
+          </form>
+          <div class="speak-row"><div><strong>Speak 按键</strong><p id="speak-state">等待设备状态</p></div><button class="button secondary" id="speak-test" data-device-action>模拟试按</button></div>
+          <p class="hint">只演练按键与预置反馈，不录音、不控制真实应用。</p>
+          <div class="scenario-area"><label for="scenario">异常演练</label><div class="scenario-row"><select id="scenario"><option value="ready">正常连接</option><option value="disconnected">设备断开</option><option value="write-timeout">保存回执超时</option><option value="readback-mismatch">回读不一致</option></select><button class="button secondary" id="apply-scenario" data-device-action>应用</button></div><p class="hint">切换后重新操作，观察实际回执。恢复正常不会自动视为核验通过。</p></div>
+          <div class="action-result" id="action-result" role="status"><strong id="result-title">准备好验证</strong><p id="result-message">先读取设备，再保存设置。成功以回执和回读结果为准。</p></div>
+        </section>
+
+        <section class="card log-card" aria-labelledby="log-title">
+          <div class="section-heading"><div><p class="eyebrow">原始链路证据</p><h2 id="log-title">通讯记录</h2></div><button class="text-button" id="pause-log" aria-pressed="false">暂停显示</button></div>
+          <div class="log-toolbar"><span id="log-count">等待第一条报文</span><label class="compact-label">显示<select id="log-filter" aria-label="报文方向"><option value="actions">主动操作</option><option value="all">全部</option><option value="tx">发送 TX</option><option value="rx">接收 RX</option></select></label></div>
+          <div id="frames" class="frames"><div class="empty">发送一条指令，在这里查看实际收发内容。</div></div>
+          <p class="hint log-footnote">默认隐藏页面同步报文，可切换“全部”查看。统计始终计入后台同步；原始记录仅保留最近 <span id="frame-limit">80</span> 条，展开可查看原文。</p>
+        </section>
+      </div>
+      <section class="evidence-strip" aria-label="验收边界"><div><span class="evidence-icon neutral" id="channel-evidence-icon">—</span><strong>实际收发</strong><p id="channel-evidence">等待本地字节通道返回记录</p></div><div><span class="evidence-icon neutral">—</span><strong>正式协议待对齐</strong><p>实验 JSONL 不代表量产报文</p></div><div><span class="evidence-icon neutral">—</span><strong>真机待验收</strong><p>音频、按键和灯效仍需样机验证</p></div></section>
+    </section>
+
+    <section id="panel-skill" aria-labelledby="skill-title" hidden>
+      <div class="page-heading"><div><p class="eyebrow">同一套平台能力</p><h1 id="skill-title">把习惯，写进平台 Skill。</h1><p class="page-description">保留共同的设备配置规则，将自定义任务加入同一份本地工作稿。</p></div><span class="badge" id="skill-version">工作稿待读取</span></div>
+      <div class="skill-notice"><strong>当前是配置工作稿</strong><p>保存后，当前对话需重新读取这份 Skill；不会执行邮件等任务，也不会自动安装到其他 Agent。最多 5 项是本轮试点范围，不代表模型稳定性已经验证。</p></div>
+      <div class="skill-error" id="skill-error" role="status" hidden></div>
+      <div class="skill-grid">
+        <section class="card skill-editor" aria-labelledby="custom-title">
+          <div class="section-heading"><div><p class="eyebrow">用户自定义区</p><h2 id="custom-title">常用任务</h2></div><span class="pill" id="skill-count">0 / 5</span></div>
+          <div class="skill-list" id="skill-list"><div class="empty">还没有自定义任务。</div></div>
+          <form id="skill-form">
+            <label>任务标识<input id="skill-id" placeholder="例如 mail-briefing" pattern="[a-z][a-z0-9-]*" maxlength="48" required autocomplete="off"></label>
+            <label>任务名称<input id="skill-name" placeholder="例如 重要邮件简报" maxlength="80" required autocomplete="off"></label>
+            <label>何时使用<input id="skill-description" placeholder="例如 查看客户和供应商的重要邮件时" maxlength="240" required autocomplete="off"></label>
+            <label>任务说明<textarea id="skill-instructions" rows="5" placeholder="描述要查找的内容、输出格式和需要用户确认的步骤。这里填写的内容不会在保存时执行。" maxlength="2500" required></textarea></label>
+            <div class="editor-buttons"><button class="button secondary" id="stage-skill" type="submit">加入待保存列表</button><button class="text-button" id="clear-skill-editor" type="button">清空编辑</button></div>
+          </form>
+          <div class="save-bar"><p id="skill-dirty" role="status">尚未修改</p><div><button class="button primary" id="save-skill" disabled>保存平台 Skill</button><button class="button secondary" id="rollback-skill" disabled>撤销上一版</button><button class="text-button" id="discard-skill" disabled>放弃未保存修改</button></div></div>
+        </section>
+        <section class="card document-card" aria-labelledby="document-title"><div class="section-heading"><div><p class="eyebrow">共同入口 · 当前已保存版本</p><h2 id="document-title">平台 Skill 全文</h2></div><button class="text-button" id="reload-skill">重新读取</button></div><dl class="document-meta"><div><dt>文件</dt><dd id="skill-path">等待生成</dd></div><div><dt>基础规则摘要</dt><dd id="skill-base">—</dd></div></dl><pre id="skill-document" tabindex="0">正在读取本地平台工作稿…</pre><p class="hint">右侧显示已保存内容；左侧待保存列表不会因状态刷新被覆盖。</p></section>
+      </div>
+    </section>
+    <footer><span>MicNow（即麦）· 0.10.0-local.1 · 本地实验室</span><span>已有 Web 与默认按键保持不变</span></footer>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

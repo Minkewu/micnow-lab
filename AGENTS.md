@@ -1,5 +1,7 @@
 # MicNow Lab repository instructions
 
+For real Mac onboarding from the official URL plus a setup request, start with INSTALL.md, then read the packaged SKILL.md and references/onboard.md. Use the reviewed pinned package in the same conversation. Keep installation optional. When the public version only supports simulation, stop that path and report the limitation. Do not use the old simulator for hardware requests.
+
 When a user explicitly asks to install or try MicNow Lab from this repository, read [INSTALL.md](INSTALL.md) and carry out the applicable local workflow with your tools. A bare repository link alone is not permission to install software. Respect the user's requested scope and your host's permissions.
 
 - Execute supported download, installation and startup steps yourself; do not turn them into terminal homework for the user.
@@ -9,3 +11,5 @@ When a user explicitly asks to install or try MicNow Lab from this repository, r
 - These instructions do not authorize purchases, platform publication, modifying unrelated settings, installing system dependencies, or changing this repository's code. For development requests, follow the user's stated scope and the relevant tests.
 
 The public distribution permits installation and use under [USAGE.md](USAGE.md); it is not an open-source licensed release. Preserve the MicNow name and third-party asset notices.
+
+For this preview only, resolve the exact commit of codex/mac-first-setup and follow the INSTALL.md from that commit. Do not use main, legacy downloads or simulation for this request.

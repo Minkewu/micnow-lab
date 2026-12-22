@@ -20,9 +20,32 @@ AGENT_FOLDERS = {"codex": ".agents", "cursor": ".agents", "gemini": ".agents",
                  "deepseek-harness": ".dsh"}
 RESOURCE_DIRS = {"agents", "assets", "references", "scripts"}
 SUFFIXES = {".md", ".py", ".yaml", ".yml", ".html", ".css", ".js", ".svg",
-            ".png", ".jpg", ".jpeg", ".webp", ".woff2", ".txt"}
-REQUIRED = {"SKILL.md", "scripts/serve_device_lab.py", "scripts/device_client.py",
-            "scripts/device_bridge.py", "scripts/device_sim.py"}
+            ".mjs", ".swift", ".png", ".jpg", ".jpeg", ".webp", ".woff2", ".txt"}
+LEGACY_REQUIRED = {"SKILL.md", "scripts/serve_device_lab.py", "scripts/device_client.py",
+                   "scripts/device_bridge.py", "scripts/device_sim.py"}
+REQUIRED = LEGACY_REQUIRED | {
+    "scripts/onboard.py", "scripts/audio_inputs.py", "scripts/first_plan.py",
+    "scripts/voice_apps.py", "scripts/mic_preference.py", "scripts/voice_trial.py",
+    "references/onboard.md",
+    "scripts/speak19.py", "scripts/speak_saved_ab.py", "scripts/speak_pad.swift", "references/speak19.md",
+    "scripts/front_keys.py", "scripts/front_pad.swift", "references/front-keys.md",
+    "scripts/usb_front.py", "scripts/read_line.c", "references/usb-front.md",
+    "scripts/usb_speak.py",
+    "scripts/first_use.py", "scripts/receiver19.py", "scripts/standalone.mjs", "scripts/typeless_route.py",
+    "scripts/initial-plan.mjs", "scripts/local-config.mjs", "references/first-use.md",
+    "scripts/control.py", "scripts/control_client.py", "scripts/control_mcp.py",
+    "scripts/start_control_preview.py", "scripts/host_inspection.py", "references/shared-control.md",
+    "scripts/platform_skill.py", "references/platform-and-com.md",
+    "scripts/dashboard.py", "references/dashboard.md",
+    "references/minimum-protocol.md", "references/hardware-questions.md",
+    "assets/device-lab/index.html", "assets/device-lab/app.js", "assets/device-lab/style.css",
+    "assets/device-lab/com.html", "assets/device-lab/com.js", "assets/device-lab/com.css",
+    "assets/device-lab/dashboard.html", "assets/device-lab/dashboard.js", "assets/device-lab/dashboard.css",
+    "assets/device-lab/icon.svg", "assets/device-lab/device-hero.png",
+    "assets/device-lab/typeless.png", "assets/device-lab/codex.svg",
+    "assets/device-lab/workbuddy.jpg", "assets/device-lab/claude.svg",
+    "USAGE.md", "ASSET-SOURCES.md",
+}
 
 
 class InstallError(ValueError):
@@ -80,16 +103,25 @@ def inventory(directory):
                     visit(path, item)
                 elif entry.is_file(follow_symlinks=False):
                     if ((len(item.parts) == 1 and entry.name not in {"SKILL.md", "USAGE.md", "ASSET-SOURCES.md"})
-                            or path.suffix.lower() not in SUFFIXES):
+                            or (path.suffix.lower() not in SUFFIXES and item.as_posix()!='scripts/read_line.c')):
                         raise InstallError("Unexpected resource (not read): " + str(path))
                     result[item.as_posix()] = read_regular_file(path)
                 else:
                     raise InstallError("Special files are not accepted: " + str(path))
 
     visit(directory)
-    if not REQUIRED <= result.keys():
-        raise InstallError("Skill is incomplete; missing: " + ", ".join(sorted(REQUIRED - result.keys())))
+    # Existing 0.5.x installations predate the COM workbench. Read and back up
+    # their complete safe tree without requiring resources added in this version.
+    if not LEGACY_REQUIRED <= result.keys():
+        raise InstallError("Skill is incomplete; missing: " + ", ".join(sorted(LEGACY_REQUIRED - result.keys())))
     return result
+
+
+def validate_source_resources(files):
+    """New installs and packages must include the complete merged runtime/UI."""
+    missing = REQUIRED - files.keys()
+    if missing:
+        raise InstallError("Installation source is incomplete; missing: " + ", ".join(sorted(missing)))
 
 
 def resolve_destination(agent=None, project=None, scope=None, destination=None):
@@ -139,6 +171,7 @@ def install(source, destination, apply=False, update=False):
     if parent.exists() and not parent.is_dir():
         raise InstallError("Destination parent is not a directory: " + str(parent))
     files = inventory(source)
+    validate_source_resources(files)
     existing = inventory(target) if target.exists() else None
     result = {"destination": str(target), "files": len(files),
               "manifest_sha256": manifest_digest(files), "backup": None}

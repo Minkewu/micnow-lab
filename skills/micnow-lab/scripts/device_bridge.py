@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 from device_sim import PROTOCOL, MAX_FRAME, SCENARIOS, valid_shortcut
 
@@ -23,9 +23,14 @@ class BridgeError(Exception):
 
 
 class DeviceTransport:
+    FRAME_LIMIT = 80
+    TEXT_LIMIT = 4096
+
     def __init__(self):
         self.queue = queue.Queue()
         self.closed = False
+        self.reader_stopped = False
+        self._init_diagnostics()
         self.kind = "pipe"
         self.endpoint = "local-child-process"
         self.process = None
@@ -54,6 +59,39 @@ class DeviceTransport:
         self.thread = threading.Thread(target=self._reader, daemon=True)
         self.thread.start()
 
+    def _init_diagnostics(self):
+        self._diagnostics_lock = threading.Lock()
+        self._frame_sequence = 0
+        self._frames = deque(maxlen=self.FRAME_LIMIT)
+        self._stats = {name: 0 for name in (
+            "tx_bytes", "rx_bytes", "tx_frames", "rx_frames", "timeouts",
+            "decode_errors", "unmatched_responses")}
+
+    def _count(self, name, amount=1):
+        with self._diagnostics_lock:
+            self._stats[name] += amount
+
+    def _record_frame(self, direction, raw, parsed=None, status="received"):
+        decoded = raw.decode("utf-8", errors="replace")
+        fields = parsed if isinstance(parsed, dict) else {}
+        with self._diagnostics_lock:
+            self._frame_sequence += 1
+            self._stats[direction + "_frames"] += 1
+            self._frames.append({
+                "seq": self._frame_sequence, "direction": direction, "at": time.time(),
+                "byte_count": len(raw), "text": decoded[:self.TEXT_LIMIT],
+                "truncated": len(decoded) > self.TEXT_LIMIT,
+                "request_id": fields["id"][:96] if isinstance(fields.get("id"), str) else None,
+                "command": fields["command"][:128] if isinstance(fields.get("command"), str) else None,
+                "status": status})
+
+    def diagnostics(self):
+        with self._diagnostics_lock:
+            return {"kind": self.kind, "endpoint": self.endpoint,
+                    "protocol": PROTOCOL, "simulation": True,
+                    "frame_limit": self.FRAME_LIMIT,
+                    "stats": dict(self._stats), "frames": copy.deepcopy(list(self._frames))}
+
     def _reader(self):
         pending = b""
         try:
@@ -61,21 +99,44 @@ class DeviceTransport:
                 data = os.read(self.read_fd, 4096)
                 if not data:
                     break
+                self._count("rx_bytes", len(data))
                 pending += data
                 while b"\n" in pending:
                     line, pending = pending.split(b"\n", 1)
-                    if len(line) > MAX_FRAME:
+                    raw = line + b"\n"
+                    if len(raw) > MAX_FRAME:
+                        self._count("decode_errors")
+                        self._record_frame("rx", raw, status="oversize")
                         raise ValueError("oversize frame")
-                    self.queue.put(json.loads(line))
-                if len(pending) > MAX_FRAME:
-                    break
-        except (OSError, ValueError, UnicodeError):
+                    try:
+                        parsed = json.loads(line)
+                    except (ValueError, UnicodeError, RecursionError):
+                        self._count("decode_errors")
+                        self._record_frame("rx", raw, status="decode-error")
+                        raise
+                    self._record_frame("rx", raw, parsed)
+                    self.queue.put(parsed)
+                # MAX_FRAME includes the required LF terminator.
+                if len(pending) >= MAX_FRAME:
+                    self._count("decode_errors")
+                    self._record_frame("rx", pending, status="oversize")
+                    pending = b""
+                    raise ValueError("oversize unfinished frame")
+        except (ValueError, UnicodeError, RecursionError):
+            # The malformed frame already has a diagnostic. Any following
+            # bytes are discarded with the failed channel, not a second error.
+            pending = b""
+        except OSError:
             pass
         finally:
+            if pending:
+                self._count("decode_errors")
+                self._record_frame("rx", pending, status="incomplete")
+            self.reader_stopped = True
             self.queue.put(None)
 
     def exchange(self, frame, timeout=0.7):
-        if self.closed or self.process.poll() is not None:
+        if self.closed or self.reader_stopped or self.process.poll() is not None:
             raise BridgeError("TRANSPORT_CLOSED", "模拟设备进程已停止，请重新开始。")
         raw = json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
         if len(raw) > MAX_FRAME:
@@ -83,9 +144,14 @@ class DeviceTransport:
         try:
             offset = 0
             while offset < len(raw):
-                offset += os.write(self.write_fd, raw[offset:])
+                written = os.write(self.write_fd, raw[offset:])
+                if written <= 0:
+                    raise OSError("zero-byte transport write")
+                offset += written
+                self._count("tx_bytes", written)
         except OSError as error:
             raise BridgeError("TRANSPORT_CLOSED", "模拟连接已关闭。") from error
+        self._record_frame("tx", raw, frame, "sent")
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             try:
@@ -97,6 +163,8 @@ class DeviceTransport:
             if (isinstance(response, dict) and response.get("id") == frame["id"]
                     and response.get("protocol") == PROTOCOL):
                 return response
+            self._count("unmatched_responses")
+        self._count("timeouts")
         raise BridgeError("RESPONSE_TIMEOUT", "未收到模拟设备回执，结果待回读确认。")
 
     def close(self):
@@ -199,6 +267,7 @@ class Bridge:
                 phase = "ready" if self.trial else "waiting-trial"
                 message = "配置与模拟试说已核验，可以继续体验。" if self.trial else "配置已回读核验，试按一次 Speak。"
             data.update({"verified_revision": self.verified_revision if verified else None,
+                         "communication": self.transport.diagnostics(),
                          "verification": {"config": verified, "trial": bool(verified and self.trial)},
                          "trial": copy.deepcopy(self.trial), "commands": copy.deepcopy(self.commands),
                          "workflow": {"phase": phase, "message": message, "steps": copy.deepcopy(self.steps)},

@@ -13,11 +13,24 @@ import threading
 from urllib.parse import urlsplit
 
 from device_bridge import Bridge, BridgeError
+from setup_runs import SetupRuns
+from host_inspection import HostInspection
 from device_sim import valid_shortcut
+from platform_skill import PlatformSkillStore, PlatformSkillError, PlatformSkillDirectoryOwner
+from dashboard import DashboardStore, DashboardError
+from control import Control, ControlError
 
 SKILL = Path(__file__).resolve().parent.parent
 ASSETS = SKILL / "assets" / "device-lab"
 STATIC = {"/": (ASSETS / "index.html", "text/html; charset=utf-8"),
+          "/dashboard": (ASSETS / "dashboard.html", "text/html; charset=utf-8"),
+          "/dashboard.html": (ASSETS / "dashboard.html", "text/html; charset=utf-8"),
+          "/dashboard.js": (ASSETS / "dashboard.js", "text/javascript; charset=utf-8"),
+          "/dashboard.css": (ASSETS / "dashboard.css", "text/css; charset=utf-8"),
+          "/com": (ASSETS / "com.html", "text/html; charset=utf-8"),
+          "/com.html": (ASSETS / "com.html", "text/html; charset=utf-8"),
+          "/com.js": (ASSETS / "com.js", "text/javascript; charset=utf-8"),
+          "/com.css": (ASSETS / "com.css", "text/css; charset=utf-8"),
           "/index.html": (ASSETS / "index.html", "text/html; charset=utf-8"),
           "/app.js": (ASSETS / "app.js", "text/javascript; charset=utf-8"),
           "/style.css": (ASSETS / "style.css", "text/css; charset=utf-8"),
@@ -41,8 +54,9 @@ class LabServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, port=0, known_shortcut=None):
+    def __init__(self, port=0, known_shortcut=None, skill_data_dir=None):
         self.lock = threading.RLock()
+        self.closed = False
         self.token = secrets.token_urlsafe(32)
         self.known_shortcut = known_shortcut
         self.bridge = Bridge(known_shortcut)
@@ -52,12 +66,31 @@ class LabServer(ThreadingHTTPServer):
             self.bridge.close()
             raise
         self.runtime = Path(tempfile.mkdtemp(prefix="micnow-device-lab-"))
-        self.connection_file = self.runtime / "connection.json"
-        self.url = "http://127.0.0.1:" + str(self.server_address[1])
-        descriptor = os.open(str(self.connection_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w") as stream:
-            json.dump({"format": "micnow-lab-connection/0.4", "url": self.url,
-                       "token": self.token, "pid": os.getpid()}, stream)
+        self.platform_skill_owner = None
+        try:
+            directory = Path(skill_data_dir) if skill_data_dir else self.runtime / "platform-skill"
+            self.platform_skill_owner = PlatformSkillDirectoryOwner(SKILL / "SKILL.md", directory)
+            self.platform_skill = PlatformSkillStore(SKILL / "SKILL.md", directory)
+            self.dashboard = DashboardStore(SKILL / "SKILL.md", directory)
+            self.setup_runs = SetupRuns(self)
+            self.host_inspection = HostInspection()
+            self.control = Control(self, directory)
+            self.connection_file = self.runtime / "connection.json"
+            self.url = "http://127.0.0.1:" + str(self.server_address[1])
+            descriptor = os.open(str(self.connection_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "w") as stream:
+                json.dump({"format": "micnow-lab-connection/0.4", "url": self.url,
+                           "token": self.token, "pid": os.getpid()}, stream)
+        except BaseException:
+            if self.platform_skill_owner is not None:
+                self.platform_skill_owner.close()
+            self.server_close()
+            self.bridge.close()
+            try:
+                self.runtime.rmdir()
+            except OSError:
+                pass
+            raise
 
     def envelope(self, result=None):
         state = self.bridge.state()
@@ -68,8 +101,16 @@ class LabServer(ThreadingHTTPServer):
                 "simulation": True}
 
     def cleanup(self):
-        self.bridge.close()
-        self.connection_file.unlink(missing_ok=True)
+        self.setup_runs.cancelled.set()
+        if self.setup_runs.worker:
+            self.setup_runs.worker.join(timeout=5)
+        with self.lock:
+            self.closed = True
+            try:
+                self.bridge.close()
+                self.connection_file.unlink(missing_ok=True)
+            finally:
+                self.platform_skill_owner.close()
         try:
             self.runtime.rmdir()
         except OSError:
@@ -77,7 +118,7 @@ class LabServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "MicNowLocal/0.4"
+    server_version = "MicNowLocal/0.6"
 
     def log_message(self, *_args):
         pass
@@ -114,9 +155,29 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.check_source()
             path = urlsplit(self.path).path
-            if path == "/api/state":
+            if path == "/api/control/activity":
+                snapshot = self.server.control._load()
+                self.write(200, {'ok': True, 'phase': (snapshot['pending'] or {}).get('phase', 'idle')})
+            elif path == "/api/control":
+                with self.server.lock:
+                    self.write(200, {"ok": True, "control": self.server.control.view()})
+            elif path == "/api/agent-setup":
+                self.write(200, self.server.setup_runs.view())
+            elif path == "/api/agent-setup/host":
+                self.write(200, {"ok": True, "host_inspection": self.server.host_inspection.view()})
+            elif path == "/api/state":
                 with self.server.lock:
                     self.write(200, self.server.envelope())
+            elif path == "/api/platform-skill":
+                with self.server.lock:
+                    if self.server.closed:
+                        raise RequestError(503, "SERVER_CLOSED", "本地会话已关闭。")
+                    self.write(200, {"ok": True, "platform_skill": self.server.platform_skill.state()})
+            elif path == "/api/dashboard":
+                with self.server.lock:
+                    if self.server.closed:
+                        raise RequestError(503, "SERVER_CLOSED", "本地会话已关闭。")
+                    self.write(200, {"ok": True, "dashboard": self.server.dashboard.state(self.server.platform_skill.state())})
             elif path in STATIC:
                 asset, kind = STATIC[path]
                 if not asset.is_file() or asset.is_symlink():
@@ -124,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.write(200, asset.read_bytes(), kind)
             else:
                 raise RequestError(404, "NOT_FOUND", "未找到此本地资源。")
-        except (RequestError, BridgeError, OSError) as error:
+        except (RequestError, BridgeError, PlatformSkillError, DashboardError, ControlError, OSError) as error:
             self.fail(error)
 
     def body(self):
@@ -138,7 +199,8 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
-        if not 0 < length <= 8192:
+        limit = 524288 if urlsplit(self.path).path.startswith("/api/control/") else 98304 if urlsplit(self.path).path.startswith("/api/platform-skill/") else 8192
+        if not 0 < length <= limit:
             raise RequestError(400, "INVALID_BODY_SIZE", "请求大小无效。")
         try:
             data = json.loads(self.rfile.read(length))
@@ -157,8 +219,77 @@ class Handler(BaseHTTPRequestHandler):
             request_id = data.get("id")
             if request_id is not None and (not isinstance(request_id, str) or not 0 < len(request_id) <= 96):
                 raise RequestError(400, "INVALID_ID", "请求 ID 无效。")
+            if path == "/api/agent-setup/inspect-typeless":
+                if set(data) != {"source"}:
+                    raise RequestError(400, "INVALID_ARGUMENT", "本机检测不接受路径或设置修改。")
+                self.write(200, {"ok": True, "host_inspection": self.server.host_inspection.inspect()})
+                return
+            if path == "/api/agent-setup/observe-typeless":
+                if set(data) != {"source", "report_id", "evidence"}:
+                    raise RequestError(400, "INVALID_ARGUMENT", "界面核对需附当前检测编号。")
+                self.write(200, {"ok": True, "host_inspection": self.server.host_inspection.observe(data['report_id'], data['evidence'], source)})
+                return
+            if path == "/api/agent-setup/cancel":
+                if set(data) != {"id", "source"}:
+                    raise RequestError(400, "INVALID_ARGUMENT", "取消需指定当前配置编号。")
+                self.write(200, {"ok": True, "result": self.server.setup_runs.cancel(data["id"])})
+                return
+            if self.server.setup_runs.busy():
+                # Idempotent repeated starts may observe their existing job.
+                if path == "/api/agent-setup/start" and request_id == self.server.setup_runs.latest:
+                    self.write(200, {"ok": True, "run": self.server.setup_runs.start({k: v for k, v in data.items() if k != "source"}, source)})
+                    return
+                raise RequestError(409, "SETUP_BUSY", "配置正在进行，请等待或取消当前配置。")
             with self.server.lock:
-                if path == "/api/command":
+                if self.server.closed:
+                    raise RequestError(503, "SERVER_CLOSED", "本地会话已关闭。")
+                if path.startswith("/api/control/"):
+                    result = self.server.control.dispatch(path.rsplit('/', 1)[-1], {k: v for k, v in data.items() if k != 'source'}, source)
+                    if result.get('schema') == 'micnow-control/1':
+                        result = {'revision': result['revision'], 'last_result': result['last_result']}
+                    self.write(200, {"ok": True, "result": result, "control": self.server.control.view()})
+                    return
+                elif path == "/api/agent-setup/start":
+                    value = self.server.setup_runs.start({k: v for k, v in data.items() if k != "source"}, source)
+                    self.write(202, {"ok": True, "run": value, "simulation": True})
+                    return
+                elif path.startswith("/api/dashboard/"):
+                    action = path.rsplit("/", 1)[-1]
+                    fields = {"bind": {"expected_revision", "key", "skill_id"},
+                              "add": {"expected_revision", "skill_id"},
+                              "undo": {"expected_revision"}, "preview": {"key"}}
+                    if action not in fields:
+                        raise RequestError(404, "NOT_FOUND", "未找到此看板操作。")
+                    required = fields[action]
+                    if set(data) - required - {"source"} or required - set(data):
+                        raise RequestError(400, "INVALID_ARGUMENT", "看板操作缺少必要字段或包含未知字段。")
+                    platform = self.server.platform_skill.state()
+                    store = self.server.dashboard
+                    if action == "bind":
+                        value = store.bind(data["key"], data["skill_id"], data["expected_revision"], platform, source)
+                    elif action == "add":
+                        value = store.add(data["skill_id"], data["expected_revision"], platform, source)
+                    elif action == "undo":
+                        value = store.undo(data["expected_revision"], platform, source)
+                    else:
+                        preview = store.preview(data["key"], platform)
+                        self.write(200, {"ok": True, "dashboard": store.state(platform), "preview": preview})
+                        return
+                    self.write(200, {"ok": True, "dashboard": value, "saved_locally": True, "hardware_applied": False})
+                    return
+                elif path in ("/api/platform-skill/apply", "/api/platform-skill/rollback"):
+                    allowed = {"expected_revision", "source"}
+                    if path.endswith("/apply"):
+                        allowed.add("custom_skills")
+                    if set(data) - allowed or "expected_revision" not in data:
+                        raise RequestError(400, "INVALID_ARGUMENT", "需要当前平台 Skill 版本，且不能包含未知字段。")
+                    if path.endswith("/apply"):
+                        value = self.server.platform_skill.apply(data.get("custom_skills"), data["expected_revision"])
+                    else:
+                        value = self.server.platform_skill.rollback(data["expected_revision"])
+                    self.write(200, {"ok": True, "platform_skill": value})
+                    return
+                elif path == "/api/command":
                     if set(data) - {"id", "command", "args", "source"} or not isinstance(data.get("command"), str):
                         raise RequestError(400, "INVALID_ARGUMENT", "命令字段无效。")
                     result = self.server.bridge.command(data["command"], data.get("args", {}), source, request_id)
@@ -181,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise RequestError(404, "NOT_FOUND", "未找到此本地操作。")
                 self.write(200, self.server.envelope(result))
-        except (RequestError, BridgeError, OSError) as error:
+        except (RequestError, BridgeError, PlatformSkillError, DashboardError, ControlError, OSError) as error:
             self.fail(error)
 
 
@@ -189,15 +320,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--known-shortcut")
+    parser.add_argument("--skill-data-dir", help="Optional local directory for the shared platform Skill draft; never a published skill source.")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("port must be 0–65535")
     if args.known_shortcut is not None and not valid_shortcut(args.known_shortcut):
         parser.error("invalid known shortcut")
-    server = LabServer(args.port, args.known_shortcut)
+    server = LabServer(args.port, args.known_shortcut, args.skill_data_dir)
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
     print(json.dumps({"url": server.url + "/", "port": server.server_address[1],
                       "connection_file": str(server.connection_file),
+                      "dashboard_url": server.url + "/dashboard",
+                      "workbench_url": server.url + "/com", "platform_skill_path": server.platform_skill.state()["skill_path"],
                       "transport": server.bridge.transport.kind, "simulation": True}, ensure_ascii=False), flush=True)
     try:
         server.serve_forever()
