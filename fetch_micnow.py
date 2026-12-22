@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import stat
+import subprocess
 import urllib.request
 from zipfile import ZipFile, BadZipFile
 
@@ -22,6 +23,26 @@ def get(url,limit):
     if len(data)>limit:
         raise ValueError('size limit')
     return data
+
+
+def checkout_reader(checkout,commit):
+    # Only use objects from the specified revision of a fresh, reviewed clone.
+    def git(*args):
+        return subprocess.run(['git','-C',str(checkout),*args],check=True,timeout=20,
+                              capture_output=True).stdout
+    remote=git('remote','get-url','origin').decode().strip()
+    if (remote not in (REPO,REPO+'.git') or not re.fullmatch('[0-9a-f]{40}',commit)
+            or git('rev-parse','HEAD').decode().strip()!=commit):
+        raise ValueError('checkout source mismatch')
+    base='https://raw.githubusercontent.com/Minkewu/micnow-lab/'+commit+'/'
+    def read(url,limit):
+        if not url.startswith(base):
+            raise ValueError('source mismatch')
+        obj=commit+':'+url[len(base):]
+        if int(git('cat-file','-s',obj))>limit:
+            raise ValueError('size limit')
+        return git('cat-file','blob',obj)
+    return read
 
 
 def fetch(link,commit,dest,read=get):
@@ -70,8 +91,10 @@ if __name__=='__main__':
     parser.add_argument('link')
     parser.add_argument('commit')
     parser.add_argument('dest',type=Path)
+    parser.add_argument('--checkout',type=Path,help='Read the pinned package from an official Git clone')
     args=parser.parse_args()
     try:
-        print(json.dumps(fetch(args.link,args.commit,args.dest)))
-    except (OSError,KeyError,TypeError,ValueError,BadZipFile):
+        read=checkout_reader(args.checkout,args.commit) if args.checkout else get
+        print(json.dumps(fetch(args.link,args.commit,args.dest,read)))
+    except (OSError,KeyError,TypeError,ValueError,BadZipFile,subprocess.SubprocessError):
         parser.exit(2,'No verified MicNow hardware package. Do not fall back to simulation.\n')

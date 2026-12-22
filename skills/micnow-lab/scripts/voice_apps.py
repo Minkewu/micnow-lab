@@ -146,6 +146,24 @@ APPS={a.key:a for a in (
 )}
 
 
+LABELS={'wechat-input':'微信输入法','doubao':'豆包输入法'}
+
+
+def choices(found):
+    return [{'id':key,'label':LABELS.get(key,app.title),
+             'adapter':'preferences' if app.filename else 'observe'}
+            for key,app in APPS.items() if key in found]
+
+
+def input_id(value):
+    # Names are exact, never use a list index or guess from free-form text.
+    names={key:key for key in ('auto',*APPS)}
+    names.update({item['label'].casefold():item['id'] for item in choices(APPS)})
+    result=names.get(value.strip().casefold())
+    require(result is not None,'unknown_input')
+    return result
+
+
 def choose(requested, existing, found):
     if requested!='auto':
         return requested
