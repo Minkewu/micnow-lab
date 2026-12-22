@@ -2,7 +2,7 @@
 name: micnow-lab
 description: Set up MicNow 即麦 on a local Mac from a repository link, check the Dongle, match Typeless or another dictation app, and manage local keys. One shared workflow for Codex, Claude Code and WorkBuddy. Normal setup never writes firmware or simulates results.
 metadata:
-  version: "0.10.0-local.2"
+  version: "0.10.0-local.3"
 ---
 
 # MicNow 本地配置
@@ -11,9 +11,9 @@ metadata:
 
 ## “帮我配置 MicNow”与 GitHub 链接
 
-用户发送官方 GitHub 链接和「帮我配置 MicNow」时，直接按[一句话首配](references/onboard.md)使用同一提交的完整包。保持本机项目和账户范围。预告可能启动或重开选中的空闲应用，运行 `--apply --prepare-app`。已有偏好直接沿用，仅检测到一款工具自动选择。返回 `choose_input` 时仅询问一次，等用户选定，再对同一份包加 `--input ID` 接着执行。不要自行推断选择或让用户复制命令。
+收到官方测试链接和「帮我配置 MicNow」，优先按该提交 INSTALL.md 使用 `start.py --agent HOST --apply`。入口负责固定提交、包校验、共享方案识别、设备查询和回读。无需单独调用旧版工具或轮询。保留 --protect-app、已知 --session-file 和账户范围。告知可能启动或重开选中的空闲应用。只检查时省略 --apply。已安装版或需要诊断时见[首配说明](references/onboard.md)。
 
-按 next_action 自动处理可以处理的事项。仅检查时省略写入参数。现有设置需要保护时使用 `--protect-app` 并保留原方案。隔离测试须在指定测试目录内执行，不查找或切换真实账户。设备默认只读。只有试说通过才报告听写已验证。下方专项独立于常规首配。
+已有方案优先，只有一款时自动选。choose_input 只问一次，原命令追加 --input ID 继续。ready_for_trial 只表示配置预检完成。默认不试说、不写硬件、不改系统默认、不安装常驻程序。以下专项需单独授权。
 
 ## 指定样机的正面三键对照
 

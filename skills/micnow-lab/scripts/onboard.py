@@ -96,11 +96,17 @@ def setup(args,home=None):
 
 def configure(args,home):
     home=home or Path.home()
-    session=first_plan.pointer(args.session_file)
     out=dict(schema='micnow-onboarding/1',agent=args.agent,device_write=False,
              physical_keys='unverified',dictation='untested',audio_action='unchanged',
              mode='apply' if args.apply else 'inspect',pending=[],stage='blocked')
     pending=out['pending']
+    try:
+        session=first_plan.pointer(args.session_file)
+        if session is None and args.agent=='workbuddy':
+            session=first_plan.workbuddy_session(home)
+    except ERRORS:
+        pending.append('existing_plan_unavailable')
+        return out
     state=initial_probe(args.prepare_app)
     out['device']=public_device(state)
     ready=state['status']=='read_verified'

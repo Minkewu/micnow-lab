@@ -1,7 +1,5 @@
-# MicNow on Mac
+# MicNow Mac setup
 
-For “帮我配置 MicNow” with the official repository link, follow INSTALL.md. Claude Code uses the same onboard entry with --agent claude-code. A Claude desktop session with local command access can use --agent claude directly. Without host Mac access, report that limitation. Never count sandbox execution as a Mac connection. Keep the user's project as the working directory. Do not install persistently unless requested.
+For the official test branch URL plus a configuration request, use the reviewed start.py and fetch_micnow.py from the same revision. Follow INSTALL.md. Use the existing clone or clone this exact branch once. From the original project run `python3 -B "$DIR/start.py" --agent HOST --apply` after review. This entry performs pinned verification, plan lookup and readback. No separate simulation, MCP or port discovery step is required. Preserve any --protect-app or explicit session restriction. The selected idle app may start or reopen. On choose_input ask once from choices, then resume with --input ID. Stop at ready_for_trial unless voice testing was separately requested. Never print credentials or change system input or device keys. Do not persistently install or publish without an explicit request.
 
-For Mac setup, use the exact linked revision and the current host's project and HOME. Do not resolve a different login or inspect unrelated profiles. Run the verified package with --apply --prepare-app. On choose_input show only the returned choices once, wait for the answer, then resume with --input ID. Never infer a choice from app activity. Handle next_action as described in references/onboard.md. A complete setup may start the selected app or reopen it when idle. Do not install persistently or write hardware.
-
-For this preview only, resolve the exact commit of codex/mac-first-setup and follow the INSTALL.md from that commit. Do not use main, legacy downloads or simulation for this request.
+Choose claude-code or claude according to the host. No local Mac access means the hardware cannot be verified.

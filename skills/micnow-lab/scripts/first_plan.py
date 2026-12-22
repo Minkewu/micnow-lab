@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import json
 import os
+import stat
 from pathlib import Path
 import tempfile
 import first_use as legacy
@@ -14,6 +15,36 @@ def pointer(explicit):
         return explicit
     file=Path.cwd()/legacy.SHARED
     return file if file.exists() or file.is_symlink() else None
+
+
+def workbuddy_session(home):
+    """Resolve only the current host's explicit MicNow registration. Never run its command."""
+    file=home/'.workbuddy/mcp.json'
+    try:
+        meta=file.lstat()
+    except FileNotFoundError:
+        return None
+    require(file.resolve()==file and stat.S_ISREG(meta.st_mode) and meta.st_uid==os.getuid()
+            and not (meta.st_mode & 0o022),'unsafe_registration')
+    settings=parse(read_regular(file))
+    servers=settings.get('mcpServers',{})
+    require(isinstance(servers,dict),'invalid_registration')
+    if 'micnow-local' not in servers:
+        return None
+    entry=servers['micnow-local']
+    require(isinstance(entry,dict) and not entry.get('disabled') and entry.get('enabled',True) is True,
+            'inactive_registration')
+    args=entry.get('args')
+    require(isinstance(args,list) and all(isinstance(a,str) for a in args)
+            and args.count('--session-file')==1 and '--connection' not in args
+            and any(Path(a).name=='control_mcp.py' for a in args),'unknown_registration')
+    session=Path(args[args.index('--session-file')+1])
+    require(session.is_absolute() and session.name=='session.json' and '..' not in session.parts
+            and session.resolve()==session,'invalid_session')
+    meta=session.lstat()
+    require(meta.st_uid==os.getuid() and not meta.st_mode & 0o022 and stat.S_ISREG(meta.st_mode),
+            'unsafe_session')
+    return session
 
 
 def shared(session):
